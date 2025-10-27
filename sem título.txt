@@ -1,0 +1,305 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <ctype.h>
+
+#define N 10
+#define NUM_SHIPS 5
+
+typedef struct {
+    char *name;
+    int size;
+    int hp;      // pontos de vida remanescentes
+    int id;      // id do navio (1..NUM_SHIPS)
+} Ship;
+
+typedef struct {
+    int grid[N][N]; // 0 = água, 1..NUM_SHIPS = navio id
+    int shots[N][N]; // 0 = não atirado, -1 = água (tiro), 1 = acerto
+    Ship ships[NUM_SHIPS];
+} Board;
+
+const Ship SHIP_TEMPLATES[NUM_SHIPS] = {
+    {"Carrier", 5, 5, 1},
+    {"Battleship", 4, 4, 2},
+    {"Cruiser", 3, 3, 3},
+    {"Submarine", 3, 3, 4},
+    {"Destroyer", 2, 2, 5}
+};
+
+void init_board(Board *b) {
+    memset(b->grid, 0, sizeof(b->grid));
+    memset(b->shots, 0, sizeof(b->shots));
+    for (int i = 0; i < NUM_SHIPS; ++i) {
+        b->ships[i] = SHIP_TEMPLATES[i];
+    }
+}
+
+void print_header() {
+    printf("   ");
+    for (int c = 1; c <= N; ++c) {
+        if (c < 10) printf(" %d ", c);
+        else printf("%d ", c);
+    }
+    printf("\n");
+}
+
+void print_own_board(Board *b) {
+    print_header();
+    for (int r = 0; r < N; ++r) {
+        printf("%c  ", 'A' + r);
+        for (int c = 0; c < N; ++c) {
+            if (b->shots[r][c] == 1) { // hit
+                printf(" X ");
+            } else if (b->shots[r][c] == -1) { // miss
+                printf(" o ");
+            } else if (b->grid[r][c] > 0) { // ship present (show to owner)
+                printf(" %d ", b->grid[r][c]);
+            } else {
+                printf(" ~ ");
+            }
+        }
+        printf("\n");
+    }
+}
+
+void print_opponent_view(Board *b) {
+    print_header();
+    for (int r = 0; r < N; ++r) {
+        printf("%c  ", 'A' + r);
+        for (int c = 0; c < N; ++c) {
+            if (b->shots[r][c] == 1) {
+                printf(" X ");
+            } else if (b->shots[r][c] == -1) {
+                printf(" o ");
+            } else {
+                printf(" ~ ");
+            }
+        }
+        printf("\n");
+    }
+}
+
+int in_bounds(int r, int c) {
+    return r >= 0 && r < N && c >= 0 && c < N;
+}
+
+int can_place(Board *b, int r, int c, int dr, int dc, int size) {
+    for (int i = 0; i < size; ++i) {
+        int rr = r + dr * i;
+        int cc = c + dc * i;
+        if (!in_bounds(rr, cc)) return 0;
+        if (b->grid[rr][cc] != 0) return 0;
+    }
+    return 1;
+}
+
+void place_ship(Board *b, int ship_idx, int r, int c, int dr, int dc) {
+    int size = b->ships[ship_idx].size;
+    int id = b->ships[ship_idx].id;
+    for (int i = 0; i < size; ++i) {
+        b->grid[r + dr * i][c + dc * i] = id;
+    }
+}
+
+void place_all_random(Board *b) {
+    for (int i = 0; i < NUM_SHIPS; ++i) {
+        int placed = 0;
+        while (!placed) {
+            int r = rand() % N;
+            int c = rand() % N;
+            int dir = rand() % 2; // 0 horizontal, 1 vertical
+            int dr = dir ? 1 : 0;
+            int dc = dir ? 0 : 1;
+            if (can_place(b, r, c, dr, dc, b->ships[i].size)) {
+                place_ship(b, i, r, c, dr, dc);
+                placed = 1;
+            }
+        }
+    }
+}
+
+void manual_place(Board *b, int player_num) {
+    printf("Jogador %d, posicione seus navios.\n", player_num);
+    print_own_board(b);
+    for (int i = 0; i < NUM_SHIPS; ++i) {
+        int placed = 0;
+        while (!placed) {
+            char pos[16];
+            char orient;
+            printf("Posicione %s (tamanho %d). Informe posição inicial (ex: A1) e orientação (H/V): ",
+                   b->ships[i].name, b->ships[i].size);
+            if (scanf("%15s %c", pos, &orient) != 2) {
+                while (getchar() != '\n');
+                printf("Entrada inválida. Tente novamente.\n");
+                continue;
+            }
+            // uppercase orient
+            orient = toupper((unsigned char)orient);
+            int r = toupper((unsigned char)pos[0]) - 'A';
+            int c;
+            // parse column numeric part
+            if (strlen(pos) < 2) { printf("Formato inválido.\n"); continue; }
+            c = atoi(pos + 1) - 1;
+            if (!in_bounds(r, c)) { printf("Coordenada fora do tabuleiro.\n"); continue; }
+            int dr = 0, dc = 0;
+            if (orient == 'H') { dr = 0; dc = 1; }
+            else if (orient == 'V') { dr = 1; dc = 0; }
+            else { printf("Orientação inválida. Use H ou V.\n"); continue; }
+            if (!can_place(b, r, c, dr, dc, b->ships[i].size)) {
+                printf("Não é possível posicionar aí (colisão ou fora).\n");
+                continue;
+            }
+            place_ship(b, i, r, c, dr, dc);
+            print_own_board(b);
+            placed = 1;
+        }
+    }
+}
+
+int coord_from_input(const char *s, int *r, int *c) {
+    if (!s || strlen(s) < 2) return 0;
+    char colpart[8];
+    colpart[0] = '\0';
+    *r = toupper((unsigned char)s[0]) - 'A';
+    if (!in_bounds(*r, 0)) return 0;
+    strncpy(colpart, s + 1, sizeof(colpart)-1);
+    colpart[sizeof(colpart)-1] = '\0';
+    int col = atoi(colpart);
+    if (col < 1 || col > N) return 0;
+    *c = col - 1;
+    return 1;
+}
+
+int all_ships_sunk(Board *b) {
+    for (int i = 0; i < NUM_SHIPS; ++i) {
+        if (b->ships[i].hp > 0) return 0;
+    }
+    return 1;
+}
+
+void process_shot(Board *enemy, int r, int c) {
+    if (enemy->shots[r][c] != 0) {
+        // already shot here
+        return;
+    }
+    if (enemy->grid[r][c] == 0) {
+        enemy->shots[r][c] = -1; // miss
+        printf("ÁGUA!\n");
+    } else {
+        int id = enemy->grid[r][c];
+        enemy->shots[r][c] = 1; // hit
+        // reduce hp of the corresponding ship
+        for (int i = 0; i < NUM_SHIPS; ++i) {
+            if (enemy->ships[i].id == id) {
+                enemy->ships[i].hp--;
+                printf("ACERTOU %s!\n", enemy->ships[i].name);
+                if (enemy->ships[i].hp == 0) {
+                    printf("Você afundou o %s!\n", enemy->ships[i].name);
+                }
+                break;
+            }
+        }
+    }
+}
+
+void player_turn(Board *self, Board *enemy, int player_num) {
+    char input[32];
+    int r, c;
+    printf("\n--- Turno do Jogador %d ---\n", player_num);
+    printf("Seu tabuleiro:\n");
+    print_own_board(self);
+    printf("Tabuleiro do inimigo (visto):\n");
+    print_opponent_view(enemy);
+    while (1) {
+        printf("Informe onde atirar (ex: A5): ");
+        if (scanf("%31s", input) != 1) { while (getchar() != '\n'); continue; }
+        if (!coord_from_input(input, &r, &c)) {
+            printf("Entrada inválida. Use exemplo A1..J10.\n");
+            continue;
+        }
+        if (enemy->shots[r][c] != 0) {
+            printf("Você já atirou aí. Tente outra posição.\n");
+            continue;
+        }
+        process_shot(enemy, r, c);
+        break;
+    }
+}
+
+void cpu_turn(Board *cpu_self, Board *player_board) {
+    // simple random shooting strategy (avoids repeated shots)
+    int r, c;
+    do {
+        r = rand() % N;
+        c = rand() % N;
+    } while (cpu_self->shots[r][c] != 0);
+    printf("\n--- Turno do CPU ---\n");
+    printf("CPU atira em %c%d\n", 'A' + r, c + 1);
+    process_shot(player_board, r, c);
+}
+
+int main() {
+    srand((unsigned)time(NULL));
+    Board p1, p2;
+    init_board(&p1);
+    init_board(&p2);
+
+    printf("=== BATALHA NAVAL (C) ===\n");
+    printf("Escolha modo:\n1 - 1 jogador (vs CPU)\n2 - 2 jogadores (hotseat)\nOpção: ");
+    int mode = 0;
+    if (scanf("%d", &mode) != 1) mode = 1;
+
+    if (mode == 2) {
+        // Player 1 manual
+        manual_place(&p1, 1);
+        printf("\n--- Próximo jogador vai posicionar (pressione Enter) ---\n");
+        while (getchar() != '\n'); // consume newline
+        getchar();
+        // Player 2 manual
+        manual_place(&p2, 2);
+    } else {
+        // Player manual vs CPU (random)
+        printf("Você é o Jogador 1. Posicione seus navios.\n");
+        manual_place(&p1, 1);
+        printf("CPU posicionando navios (aleatório)...\n");
+        place_all_random(&p2);
+    }
+
+    // Loop de jogo
+    int current = 1; // 1 => p1 turn, 2 => p2/CPU turn
+    while (1) {
+        if (current == 1) {
+            if (mode == 2) {
+                player_turn(&p1, &p2, 1);
+            } else {
+                player_turn(&p1, &p2, 1);
+            }
+            if (all_ships_sunk(&p2)) {
+                printf("\nJogador 1 venceu! Todos os navios inimigos foram afundados.\n");
+                break;
+            }
+            current = 2;
+        } else {
+            if (mode == 2) {
+                player_turn(&p2, &p1, 2);
+                if (all_ships_sunk(&p1)) {
+                    printf("\nJogador 2 venceu! Todos os navios inimigos foram afundados.\n");
+                    break;
+                }
+            } else {
+                cpu_turn(&p2, &p1);
+                if (all_ships_sunk(&p1)) {
+                    printf("\nCPU venceu! Seus navios foram todos afundados.\n");
+                    break;
+                }
+            }
+            current = 1;
+        }
+    }
+
+    printf("Fim de jogo. Obrigado por jogar!\n");
+    return 0;
+}#80FF00gcc -o batalha_naval batalha_naval.c
+./batalha_naval
